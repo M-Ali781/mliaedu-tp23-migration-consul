@@ -1,0 +1,100 @@
+services:
+  # Registre de services Consul (remplace Eureka Server)
+  consul:
+    image: hashicorp/consul:latest
+    container_name: tp23-consul
+    restart: always
+    command: "agent -dev -client=0.0.0.0 -ui"
+    ports:
+      - "8500:8500"
+      - "8600:8600/udp"
+    healthcheck:
+      test: ["CMD", "consul", "members"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tp23-network
+
+  # Base de donnees du microservice SERVICE-CLIENT
+  mysql:
+    image: mysql:8.0
+    container_name: tp23-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: Micro_ClientDB
+    ports:
+      - "3309:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - tp23-network
+
+  # Microservice SERVICE-CLIENT avec discovery Consul
+  client:
+    build:
+      context: ./client
+    container_name: tp23-client
+    restart: always
+    ports:
+      - "8088:8088"
+    depends_on:
+      consul:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_APPLICATION_NAME: SERVICE-CLIENT
+      SPRING_CLOUD_CONSUL_HOST: consul
+      SPRING_CLOUD_CONSUL_PORT: 8500
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/Micro_ClientDB?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+    networks:
+      - tp23-network
+
+  # API Gateway avec discovery Consul, routes lb://SERVICE-CLIENT
+  gateway:
+    build:
+      context: ./gateway
+    container_name: tp23-gateway
+    restart: always
+    ports:
+      - "8888:8888"
+    depends_on:
+      consul:
+        condition: service_healthy
+      client:
+        condition: service_started
+    environment:
+      SPRING_APPLICATION_NAME: SERVICE-GATEWAY
+      SPRING_CLOUD_CONSUL_HOST: consul
+      SPRING_CLOUD_CONSUL_PORT: 8500
+    networks:
+      - tp23-network
+
+  # Etat initial : Eureka Server, conserve seulement pour comparaison (profil "avant-migration")
+  server-eureka:
+    build:
+      context: ./server-eureka
+    container_name: tp23-server-eureka
+    restart: always
+    profiles:
+      - avant-migration
+    ports:
+      - "8761:8761"
+    networks:
+      - tp23-network
+
+networks:
+  tp23-network:
+    driver: bridge
+
+volumes:
+  mysql-data:
